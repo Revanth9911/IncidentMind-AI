@@ -1,0 +1,57 @@
+# IncidentMind infrastructure
+#
+#   docker compose up -d          # start postgres + hindsight
+#   docker compose ps             # check health
+#
+# Hindsight API  -> http://localhost:8888
+# Hindsight UI   -> http://localhost:9999
+# Postgres       -> localhost:5432 (incidentmind/incidentmind)
+#
+# The hindsight container needs an LLM key for memory extraction. Use a free
+# Google AI Studio key (GEMINI_API_KEY in .env): Groq's free tier caps at 8k
+# tokens/min while a single Hindsight retain needs ~64k, so Groq free cannot
+# power Hindsight's extraction LLM. The IncidentMind agent keeps using Groq.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: incidentmind-postgres
+    environment:
+      POSTGRES_USER: incidentmind
+      POSTGRES_PASSWORD: incidentmind
+      POSTGRES_DB: incidentmind
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U incidentmind"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  hindsight:
+    # Slim image: no bundled ML models (fits small machines); embeddings and
+    # reranking are externalized exactly like the Render free-tier deployment.
+    image: ghcr.io/vectorize-io/hindsight-api:latest-slim
+    container_name: incidentmind-hindsight
+    ports:
+      - "8888:8888"
+    environment:
+      # Hindsight's internal LLM + embeddings: Gemini free tier.
+      HINDSIGHT_API_LLM_PROVIDER: gemini
+      HINDSIGHT_API_LLM_MODEL: gemini-3.5-flash
+      HINDSIGHT_API_LLM_API_KEY: ${GEMINI_API_KEY}
+      HINDSIGHT_API_EMBEDDINGS_PROVIDER: google
+      HINDSIGHT_API_EMBEDDINGS_GEMINI_MODEL: gemini-embedding-001
+      HINDSIGHT_API_EMBEDDINGS_GEMINI_API_KEY: ${GEMINI_API_KEY}
+      # Reranker without a neural model: minimal resources.
+      HINDSIGHT_API_RERANKER_PROVIDER: rrf
+      HINDSIGHT_API_WORKER_ID: hindsight-local
+    volumes:
+      - hindsight-data:/home/hindsight/.pg0
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  hindsight-data:
